@@ -436,7 +436,11 @@ final class NeteaseAPI {
         quality: MusicQuality,
         availability: SongAudioAvailability
     ) async throws -> PlaybackSource {
-        let candidates = quality.playbackCandidates(for: availability)
+        var candidates = quality.playbackCandidates(for: availability)
+        // Song details can omit the master resource even when playback can serve it.
+        if quality == .ultraClearMaster, candidates.first != .ultraClearMaster {
+            candidates.insert(.ultraClearMaster, at: 0)
+        }
         let candidateLevels = candidates.map(\.apiLevel).joined(separator: ",")
         let masterAvailable = availability.supports(apiLevel: MusicQuality.ultraClearMaster.apiLevel)
         let masterMetadata = masterAvailable.map { $0 ? "present" : "missing" } ?? "unknown"
