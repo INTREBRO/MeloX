@@ -1,6 +1,7 @@
 import Foundation
 import Network
 import Observation
+import OSLog
 
 enum SearchKind: Int, CaseIterable, Identifiable, Hashable {
     case songs = 1
@@ -51,6 +52,11 @@ enum APIError: LocalizedError {
 @MainActor
 @Observable
 final class NeteaseAPI {
+    static let playbackQualityLogger = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "MeloX",
+        category: "PlaybackQuality"
+    )
+
     @ObservationIgnored
     private let settings: AppSettings
 
@@ -386,10 +392,15 @@ final class NeteaseAPI {
         quality: MusicQuality,
         availability: SongAudioAvailability
     ) async throws -> PlaybackSource {
+        let candidates = quality.playbackCandidates(for: availability)
+        let candidateLevels = candidates.map(\.apiLevel).joined(separator: ",")
+        let masterAvailable = availability.supports(apiLevel: MusicQuality.ultraClearMaster.apiLevel)
+        let masterMetadata = masterAvailable.map { $0 ? "present" : "missing" } ?? "unknown"
+        Self.playbackQualityLogger.notice(
+            "Candidates songID=\(id, privacy: .public) preferred=\(quality.apiLevel, privacy: .public) levels=[\(candidateLevels, privacy: .public)] masterMetadata=\(masterMetadata, privacy: .public)"
+        )
         do {
-            for candidate in quality.playbackCandidates(
-                for: availability
-            ) {
+            for candidate in candidates {
                 do {
                     return try await requestPlaybackSource(
                         id: id,
@@ -399,6 +410,12 @@ final class NeteaseAPI {
                     throw CancellationError()
                 } catch APIError.noPlayableSource {
                     continue
+                } catch {
+                    let errorType = String(describing: type(of: error))
+                    Self.playbackQualityLogger.error(
+                        "Request failed songID=\(id, privacy: .public) requested=\(candidate.apiLevel, privacy: .public) errorType=\(errorType, privacy: .public)"
+                    )
+                    throw error
                 }
             }
             throw APIError.noPlayableSource
@@ -433,13 +450,19 @@ final class NeteaseAPI {
         if quality.requiresImmersiveType {
             data["immerseType"] = "c51"
         }
+        Self.playbackQualityLogger.notice(
+            "Request songID=\(id, privacy: .public) requested=\(quality.apiLevel, privacy: .public)"
+        )
         let response: SongURLResponse = try await client.eapi(
             "/api/song/enhance/player/url/v1",
             data: data
         )
-        guard let source = response.data.first(where: { $0.id == id }),
-              let string = source.url,
-              let url = securePlaybackURL(from: string) else {
+        let source = response.data.first(where: { $0.id == id })
+        let url = source?.url.flatMap { securePlaybackURL(from: $0) }
+        Self.playbackQualityLogger.notice(
+            "Response songID=\(id, privacy: .public) requested=\(quality.apiLevel, privacy: .public) returned=\(source?.level ?? "none", privacy: .public) matchedSong=\(source != nil, privacy: .public) hasURL=\(source?.url != nil, privacy: .public) acceptedURL=\(url != nil, privacy: .public)"
+        )
+        guard let source, let url else {
             throw APIError.noPlayableSource
         }
         return PlaybackSource(

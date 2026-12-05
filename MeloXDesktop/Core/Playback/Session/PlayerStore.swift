@@ -1086,6 +1086,9 @@ final class PlayerStore {
             isResolvingSource = false
             currentPlaybackSource = source
             effectivePlaybackQuality = source.quality
+            NeteaseAPI.playbackQualityLogger.notice(
+                "Selected source songID=\(song.id, privacy: .public) level=\(source.quality?.apiLevel ?? "none", privacy: .public) downloaded=\(self.isUsingDownloadedSource, privacy: .public)"
+            )
             let shouldAutoplay = currentLoadShouldAutoplay
             let resolvedStartPosition = estimatedProgress()
             await engine.load(
